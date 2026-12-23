@@ -1,10 +1,29 @@
 import type {Bar} from './engine';
-export const DATA_VERSION=2;
+export const DATA_VERSION=3;
 const nyDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
 const nyTime=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 export function dailyChartUrl(host:string,now=new Date()){
  const query=new URLSearchParams({period1:'0',period2:String(Math.floor(now.getTime()/1000)),interval:'1d',events:'history'});
  return `https://${host}/v8/finance/chart/QQQ?${query}`;
+}
+export function recentDailyChartUrl(host:string,now=new Date()){
+ const end=Math.floor(now.getTime()/1000);
+ const query=new URLSearchParams({period1:String(Math.max(0,end-45*86400)),period2:String(end),interval:'1d',events:'history'});
+ return `https://${host}/v8/finance/chart/QQQ?${query}`;
+}
+export function latestCompletedQuoteDate(data:any,now=new Date()):string|null{
+ const ts=data.chart?.result?.[0]?.meta?.regularMarketTime;
+ if(typeof ts!=='number'||!Number.isFinite(ts)||ts<=0||ts*1000>now.getTime())return null;
+ const quoteDate=nyDate.format(new Date(ts*1000)),today=nyDate.format(now);
+ return quoteDate<today||(quoteDate===today&&nyTime.format(now)>='16:15')?quoteDate:null;
+}
+export function mergeRecentDaily(history:Bar[],recent:Bar[]){
+ validateDailyBars(history);validateDailyBars(recent);
+ const map=new Map(history.map(b=>[b.date,b]));
+ if(!recent.some(b=>map.has(b.date)))throw Error('전체 이력과 최근 일봉 구간이 겹치지 않아 데이터 연속성을 확인할 수 없습니다.');
+ for(const bar of recent)map.set(bar.date,bar);
+ const merged=[...map.values()].sort((a,b)=>a.date.localeCompare(b.date));
+ validateDailyBars(merged);return merged;
 }
 export function validateDailyBars(bars:Bar[]){
  if(bars.length<2)throw Error('일봉 데이터가 부족합니다.');

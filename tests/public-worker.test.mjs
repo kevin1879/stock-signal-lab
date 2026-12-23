@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import handler,{marketResponse} from '../worker.ts';
+import handler,{marketResponse,marketStatus} from '../worker.ts';
 function setup(){const map=new Map();return {map,cache:{async match(key){return map.get(key.url)?.clone();},async put(key,value){map.set(key.url,value.clone());}}};}
 const now=()=>new Date('2026-12-22T13:00:00Z');
 function provider(granularity='1d'){
@@ -9,9 +9,28 @@ function provider(granularity='1d'){
 }
 const request=()=>new Request('https://example.pages.dev/api/market');
 test('public API works without ChatGPT identity, D1, secrets or personal bindings',async()=>{const {cache}=setup();const res=await marketResponse(request(),{cache,now,fetcher:async url=>{const u=new URL(url);assert.equal(u.searchParams.get('interval'),'1d');assert.equal(u.searchParams.has('range'),false);return Response.json(provider());}});assert.equal(res.status,200);const s=await res.json();assert.equal(s.interval,'1d');assert.equal(s.bars.length,260);assert.equal(s.firstDate,'2024-01-02');assert.equal(res.headers.get('Cache-Control'),'no-store');});
-test('fresh cached history avoids upstream requests',async()=>{const {cache}=setup();let calls=0;const deps={cache,now,fetcher:async()=>{calls++;return Response.json(provider());}};await marketResponse(request(),deps);await marketResponse(request(),deps);assert.equal(calls,1);});
+test('fresh cached history avoids upstream requests',async()=>{const {cache}=setup();let calls=0;const deps={cache,now,fetcher:async()=>{calls++;return Response.json(provider());}};await marketResponse(request(),deps);await marketResponse(request(),deps);assert.equal(calls,2);});
 test('uses second host if the first rejects the request',async()=>{const {cache}=setup();const urls=[];const res=await marketResponse(request(),{cache,now,fetcher:async url=>{urls.push(String(url));return urls.length===1?new Response('',{status:429}):Response.json(provider());}});assert.equal(res.status,200);assert.match(urls[0],/query1/);assert.match(urls[1],/query2/);});
 test('monthly response is rejected and never cached',async()=>{const {cache,map}=setup();const res=await marketResponse(request(),{cache,now,fetcher:async()=>Response.json(provider('1mo'))});assert.equal(res.status,503);assert.equal(map.size,0);assert.match((await res.json()).error,/일봉 대신 1mo/);});
 test('failed refresh returns last valid daily series with visible error',async()=>{const {cache}=setup();await marketResponse(request(),{cache,now,fetcher:async()=>Response.json(provider())});const res=await marketResponse(request(),{cache,now:()=>new Date('2026-12-22T14:00:00Z'),fetcher:async()=>new Response('',{status:503})});const s=await res.json();assert.equal(res.status,200);assert.equal(s.bars.length,260);assert.match(s.error,/갱신 실패/);});
-test('market-close boundary invalidates a recently fetched unfinished-session cache',async()=>{const {cache}=setup();let calls=0;const fetcher=async()=>{calls++;return Response.json(provider());};await marketResponse(request(),{cache,now:()=>new Date('2026-12-22T21:10:00Z'),fetcher});await marketResponse(request(),{cache,now:()=>new Date('2026-12-22T21:16:00Z'),fetcher});assert.equal(calls,2);});
+test('market-close boundary invalidates a recently fetched unfinished-session cache',async()=>{const {cache}=setup();let calls=0;const fetcher=async()=>{calls++;return Response.json(provider());};await marketResponse(request(),{cache,now:()=>new Date('2026-12-22T21:10:00Z'),fetcher});await marketResponse(request(),{cache,now:()=>new Date('2026-12-22T21:16:00Z'),fetcher});assert.equal(calls,4);});
 test('static requests reach Pages assets; unknown API/MCP routes return 404',async()=>{const env={ASSETS:{fetch:async()=>new Response('asset')}};assert.equal(await (await handler.fetch(new Request('https://example.pages.dev/'),env)).text(),'asset');assert.equal((await handler.fetch(new Request('https://example.pages.dev/api/other'),env)).status,404);assert.equal((await handler.fetch(new Request('https://example.pages.dev/mcp'),env)).status,404);});
+function chartFromBars(bars,quoteDate){return {chart:{result:[{meta:{dataGranularity:'1d',...(quoteDate?{regularMarketTime:Date.parse(quoteDate+'T21:00:00Z')/1000}:{})},timestamp:bars.map(b=>Date.parse(b.date+'T14:30:00Z')/1000),indicators:{quote:[{close:bars.map(b=>b.close)}]}}]}};}
+function realDatesFixture(){const bars=[];for(let t=Date.UTC(2026,0,2);t<=Date.UTC(2026,11,21);t+=86400000){const d=new Date(t);if(d.getUTCDay()>0&&d.getUTCDay()<6)bars.push({date:d.toISOString().slice(0,10),close:100+bars.length/10});}return bars;}
+test('recent query restores missing Dec 22 when full history ends at Dec 21',async()=>{
+ const {cache}=setup(),history=realDatesFixture(),recent=[...history.slice(-20),{date:'2026-12-22',close:180.5}];let calls=0;
+ const res=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T12:00:00Z'),fetcher:async url=>{calls++;const full=new URL(url).searchParams.get('period1')==='0';return Response.json(chartFromBars(full?history:recent,'2026-12-22'));}});
+ const s=await res.json();assert.equal(res.status,200);assert.equal(calls,2);assert.equal(s.lastDate,'2026-12-22');assert.equal(s.historyLastDate,'2026-12-21');assert.equal(s.recentLastDate,'2026-12-22');assert.equal(s.bars.at(-1).close,180.5);assert.equal(s.bars.length,history.length+1);
+});
+test('missing latest regular-market date is not reported as a successful refresh',async()=>{
+ const {cache,map}=setup(),history=realDatesFixture();const res=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T12:00:00Z'),fetcher:async()=>Response.json(chartFromBars(history,'2026-12-22'))});const s=await res.json();assert.equal(res.status,503);assert.match(s.error,/最新|최신 거래일은 2026-12-22/);assert.equal(map.size,0);
+});
+test('recent-query validation failure never silently stores the old full history as fresh',async()=>{
+ const {cache,map}=setup();const res=await marketResponse(request(),{cache,now,fetcher:async url=>new URL(url).searchParams.get('period1')==='0'?Response.json(provider()):new Response('',{status:503})});assert.equal(res.status,503);assert.equal(map.size,0);
+});
+test('compact status excludes the raw history while retaining update diagnostics',async()=>{
+ const {cache}=setup();const response=await marketResponse(request(),{cache,now,fetcher:async()=>Response.json(provider())});const status=await marketStatus(response);const s=await status.json();assert.equal(s.barCount,260);assert.equal(s.bars,undefined);assert.ok(s.historyLastDate);assert.ok(s.recentLastDate);assert.equal(status.status,200);
+});
+test('legacy daily cache is never treated as freshly verified, but remains a labelled error fallback',async()=>{
+ const {cache,map}=setup();const response=await marketResponse(request(),{cache,now,fetcher:async()=>Response.json(provider())});const old=await response.json();old.dataVersion=2;map.clear();map.set('https://example.pages.dev/__qqq_daily_v2',Response.json(old));let calls=0;const result=await marketResponse(request(),{cache,now,fetcher:async()=>{calls++;return new Response('',{status:503});}});const s=await result.json();assert.equal(calls,2);assert.equal(result.status,200);assert.equal(s.dataVersion,2);assert.match(s.error,/갱신 실패/);assert.equal(s.updatedAt,old.updatedAt);
+});
