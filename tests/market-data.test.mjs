@@ -1,0 +1,13 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {dailyChartUrl,parseDailyChart,validateDailyBars,auditDailyBars} from '../src/lib/market-data.ts';
+import {indicators} from '../src/lib/engine.ts';
+const bars=[];
+for(let t=Date.UTC(2022,0,3);bars.length<500;t+=86400000){const day=new Date(t).getUTCDay();if(day>0&&day<6)bars.push({date:new Date(t).toISOString().slice(0,10),close:100+bars.length});}
+const chart=(dates=['2024-01-04','2024-01-05','2024-01-08'],granularity='1d')=>({chart:{result:[{meta:{dataGranularity:granularity},timestamp:dates.map(d=>Date.parse(d+'T14:30:00Z')/1000),indicators:{quote:[{close:dates.map((_,i)=>100+i)}]}}]}});
+test('request uses explicit timestamps and daily interval, never range=max',()=>{const url=new URL(dailyChartUrl('query1.finance.yahoo.com',new Date('2024-01-09T00:00:00Z')));assert.equal(url.searchParams.get('interval'),'1d');assert.equal(url.searchParams.get('period1'),'0');assert.equal(url.searchParams.has('range'),false);assert.ok(Number(url.searchParams.get('period2'))>0);});
+test('reject provider monthly and weekly metadata before saving or simulating',()=>{assert.throws(()=>parseDailyChart(chart(undefined,'1mo')),/일봉 대신 1mo/);assert.throws(()=>parseDailyChart(chart(undefined,'1wk')),/일봉 대신 1wk/);});
+test('reject monthly cadence even if provider mislabels it daily',()=>{assert.throws(()=>parseDailyChart(chart(['2024-01-02','2024-02-01','2024-03-01'])),/주봉·월봉/);});
+test('exclude unfinished session and include session only after 16:15 NY',()=>{assert.equal(parseDailyChart(chart(),new Date('2024-01-08T21:14:59Z')).length,2);assert.equal(parseDailyChart(chart(),new Date('2024-01-08T21:15:00Z')).length,3);});
+test('weekends, duplicate dates, missing prices and unordered dates rejected',()=>{assert.throws(()=>validateDailyBars([{date:'2024-01-05',close:1},{date:'2024-01-06',close:2}]),/주말/);assert.throws(()=>validateDailyBars([bars[0],bars[0]]),/중복/);assert.throws(()=>validateDailyBars([bars[1],bars[0]]),/정렬/);assert.throws(()=>validateDailyBars([bars[0],{...bars[1],close:NaN}]),/잘못된/);});
+test('163-day SMA is exactly 163 trading closes; no calendar-day or monthly interpretation',()=>{validateDailyBars(bars);const points=indicators(bars,{short:3,n:163,k:2.5});assert.equal(points[161].ma,null);assert.equal(points[162].ma,181);assert.equal(points[499].ma,518);const independent=bars.slice(-163).reduce((s,b)=>s+b.close,0)/163;assert.equal(points.at(-1).ma,independent);const audit=auditDailyBars(bars,'2024-01-01T00:00:00Z');assert.equal(audit.sma163,independent);assert.equal(audit.firstDate,bars[0].date);assert.equal(audit.lastDate,bars.at(-1).date);assert.equal(audit.barCount,500);assert.equal(audit.sma163StartDate,bars[337].date);});

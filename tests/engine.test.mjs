@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {simulate,signal,indicators} from '../src/lib/engine.ts';
+const bars=Array.from({length:100},(_,i)=>({date:new Date(Date.UTC(2020,0,1+i)).toISOString().slice(0,10),close:100+i}));
+const p={short:2,n:2,k:.1,m:25,start:bars[2].date,end:bars.at(-1).date,capital:10000,fee:0,initial:'invested'};
+test('c cooldown allows exactly index difference 25; fractional holdings',()=>{const r=simulate(bars,p);const ts=r.trades.filter(t=>t.code==='c');assert.deepEqual(ts.map(t=>t.index),[2,27,52,77]);assert.ok(Math.abs(ts[0].quantity-(10000/102)/3)<1e-10);assert.ok(r.cash>=0&&r.shares>=0);});
+test('d cooldown allows exactly 25, buys one third of remaining cash',()=>{const down=bars.map((b,i)=>({...b,close:200-i}));const r=simulate(down,{...p,initial:'cash'});const ts=r.trades.filter(t=>t.code==='d');assert.deepEqual(ts.map(t=>t.index),[2,27,52,77]);assert.ok(Math.abs(ts[0].amount-10000/3)<1e-8);assert.ok(Math.abs(ts[1].amount-10000*2/9)<1e-8);});
+test('a and b have priority over simultaneous band signals',()=>{const t=(close,shortMA,ma)=>({date:'2020-01-01',close,shortMA,ma,upper:102,lower:98});assert.equal(signal([t(100,99,100),t(110,101,100)],1),'a');assert.equal(signal([t(100,101,100),t(90,99,100)],1),'b');});
+test('cross equality semantics and strict bands',()=>{const t=(s,m,c=100)=>({date:'2020-01-01',close:c,shortMA:s,ma:m,upper:110,lower:90});assert.equal(signal([t(100,100),t(101,100)],1),'a');assert.equal(signal([t(99,100),t(100,100,110)],1),null);assert.equal(signal([t(100,100),t(100,100,90)],1),null);});
+test('no holdings does not start c cooldown',()=>{const r=simulate(bars,{...p,initial:'cash'});assert.equal(r.trades.length,0);assert.equal(r.latest.remainingC,0);assert.equal(r.cagr,0);assert.equal(r.mdd,0);});
+test('end limit and no lookahead',()=>{const partial=simulate(bars,{...p,end:bars[40].date});const prefix=simulate(bars.slice(0,41),{...p,end:bars[40].date});assert.deepEqual(partial.curve,prefix.curve);assert.deepEqual(partial.trades,prefix.trades);});
+test('population deviation uses current and prior N closes only',()=>{const pts=indicators(bars,p);assert.equal(pts[2].ma,101.5);assert.equal(pts[2].upper,101.55);assert.equal(pts[0].ma,null);});
+test('fee included in buy budget; MDD includes first-day fee',()=>{const r=simulate(bars,{...p,k:20,fee:1});assert.equal(r.trades.length,1);assert.ok(Math.abs(r.trades[0].amount+r.trades[0].fee-10000)<1e-8);assert.ok(r.mdd<-.99);assert.ok(r.cash>=-1e-8);});
+test('warmup and invalid dates rejected',()=>{assert.throws(()=>simulate(bars,{...p,start:bars[0].date}),/이전/);assert.throws(()=>simulate(bars,{...p,start:'2030-01-01'}),/시작일/);});
