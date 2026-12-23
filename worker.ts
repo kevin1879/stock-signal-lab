@@ -1,8 +1,7 @@
 import {DATA_VERSION,dailyChartUrl,recentDailyChartUrl,parseDailyChart,mergeRecentDaily,latestCompletedQuoteDate,completeLastDailyBar,closeDiagnostics} from './src/lib/market-data.ts';
 import {mergeMarketSnapshots,readMarketSnapshot,type MarketSnapshot} from './src/lib/market-snapshot.ts';
-import {SECONDARY_DAILY_URL,SECONDARY_DAILY_SOURCE,parseSecondaryDaily,mergeSecondaryDaily} from './src/lib/secondary-daily.ts';
+import {PREVIOUS_CLOSE_SOURCE,previousCloseUrl,recoverPreviousClose} from './src/lib/previous-close.ts';
 import {d1SnapshotStore,type SnapshotStore} from './src/lib/snapshot-store.ts';
-import type {Bar} from './src/lib/engine.ts';
 type Snapshot=MarketSnapshot & {dataVersion:number;interval:'1d';firstDate:string};
 type PriceCache={match:(key:Request)=>Promise<Response|undefined>;put:(key:Request,value:Response)=>Promise<unknown>};
 type Dependencies={fetcher:typeof fetch;now:()=>Date;cache:PriceCache;store?:SnapshotStore};
@@ -32,12 +31,6 @@ export async function marketResponse(request:Request,{fetcher,now,cache,store}:D
   try{await cache.put(key,Response.json(snap,{headers:{'Cache-Control':'public, max-age=86400'}}));}catch{}
   return json(snap);
  }
- let secondaryPromise:Promise<Bar[]>|undefined;
- function secondary(){return secondaryPromise??=(async()=>{
-  const res=await fetcher(SECONDARY_DAILY_URL,{cache:'no-store',headers:{'Accept':'text/html','User-Agent':'Mozilla/5.0','Cache-Control':'no-cache'},signal:AbortSignal.timeout(12000)});
-  if(!res.ok)throw Error('보조 제공처 HTTP '+res.status);
-  return parseSecondaryDaily(await res.text(),instant);
- })();}
  let error='가격 제공처에 연결하지 못했습니다.',degraded:Snapshot|null=null;
  const refreshDiagnostics:Record<string,unknown>[]=[];
  for(const host of ['query1.finance.yahoo.com','query2.finance.yahoo.com']){
@@ -62,22 +55,24 @@ export async function marketResponse(request:Request,{fetcher,now,cache,store}:D
    let providerMarketDate=[latestCompletedQuoteDate(historyResponse,instant),latestCompletedQuoteDate(recentResponse,instant)].filter((x):x is string=>!!x).sort().at(-1)||null;
    const providerQuoteDate=[quoteDate(historyResponse,instant),quoteDate(recentResponse,instant)].filter((x):x is string=>!!x).sort().at(-1)||null;
    const dailySources={...(carried.dailySources||{})};
-   let secondaryConfirmedLastDate:string|null=null;
+   let recoveredDate:string|null=null,recoveryFailure:string|undefined;
    if((providerMarketDate&&bars.at(-1)!.date<providerMarketDate)||!providerMarketDate||hasUnverifiedGap(bars.at(-1)!.date,providerQuoteDate)){
     try{
-     const extra=await secondary(),recovery=mergeSecondaryDaily(bars,extra);
-     bars=recovery.bars;secondaryConfirmedLastDate=extra.at(-1)!.date;
-     for(const date of recovery.addedDates)dailySources[date]={name:SECONDARY_DAILY_SOURCE,url:SECONDARY_DAILY_URL,verifiedAt:instant.toISOString()};
-     providerMarketDate=[providerMarketDate,extra.at(-1)!.date].filter((x):x is string=>!!x).sort().at(-1)!;
-     diagnostic.secondaryDaily={url:SECONDARY_DAILY_URL,lastDate:extra.at(-1)!.date,addedDates:recovery.addedDates};
-    }catch(e){diagnostic.secondaryDaily={url:SECONDARY_DAILY_URL,error:e instanceof Error?e.message:String(e)};}
+     const urls=[previousCloseUrl(host,'1d'),previousCloseUrl(host,'5d')];
+     const responses=await Promise.all(urls.map(read));
+     const recovery=recoverPreviousClose(bars,responses[0],responses[1],instant);
+     bars=recovery.bars;recoveredDate=recovery.previousSessionDate;
+     for(const date of recovery.addedDates)dailySources[date]={name:PREVIOUS_CLOSE_SOURCE,url:urls[0],verifiedAt:instant.toISOString()};
+     providerMarketDate=[providerMarketDate,recoveredDate].filter((x):x is string=>!!x).sort().at(-1)!;
+     diagnostic.previousCloseRecovery={urls,previousSessionDate:recovery.previousSessionDate,currentSessionDate:recovery.currentSessionDate,close:recovery.close,addedDates:recovery.addedDates};
+    }catch(e){recoveryFailure=e instanceof Error?e.message:String(e);diagnostic.previousCloseRecovery={error:recoveryFailure};}
    }
    diagnostic.providerMarketDate=providerMarketDate;diagnostic.providerQuoteDate=providerQuoteDate;
    const lastDate=bars.at(-1)!.date;
    const freshnessError=providerMarketDate&&lastDate<providerMarketDate?`제공처의 최신 거래일은 ${providerMarketDate}이지만 일봉은 ${lastDate}까지만 수신됐습니다.`:
     !providerMarketDate||hasUnverifiedGap(lastDate,providerQuoteDate)?`일봉은 ${lastDate}까지입니다. 최신 확정 거래일을 확인하지 못했습니다. 제공처 지연 또는 휴장 여부 확인이 필요합니다.`:undefined;
    const latestSupplement=dailySources[lastDate];
-   const snap:Snapshot={dataVersion:DATA_VERSION,interval:'1d',bars,source:latestSupplement?'Yahoo Finance + '+SECONDARY_DAILY_SOURCE+' · QQQ 정규장 일봉 종가 (배당 미반영)':'Yahoo Finance · QQQ 정규장 일봉 종가 (배당 미반영)',updatedAt:instant.toISOString(),firstDate:bars[0].date,lastDate,historyLastDate:history.at(-1)!.date,recentLastDate:recent.at(-1)!.date,providerMarketDate,providerQuoteDate,freshness:freshnessError?'unverified':'confirmed',completedQuotes:{...(carried.completedQuotes||{}),...(completion.completedQuote?{[completion.completedQuote.date]:completion.completedQuote}:{})},completedQuote:completion.completedQuote?.date===lastDate?completion.completedQuote:carried.completedQuote?.date===lastDate?carried.completedQuote:null,dailySources,retainedDates:carried.retainedDates,latestBarVerifiedAt:completion.completedQuote||secondaryConfirmedLastDate===lastDate?instant.toISOString():carried.latestBarVerifiedAt,storageMode,storageWarning,refreshDiagnostics,error:freshnessError?'일봉 데이터 갱신 확인 실패: '+freshnessError:undefined};
+   const snap:Snapshot={dataVersion:DATA_VERSION,interval:'1d',bars,source:latestSupplement?PREVIOUS_CLOSE_SOURCE+' · QQQ 정규장 종가 (배당 미반영)':'Yahoo Finance · QQQ 정규장 일봉 종가 (배당 미반영)',updatedAt:instant.toISOString(),firstDate:bars[0].date,lastDate,historyLastDate:history.at(-1)!.date,recentLastDate:recent.at(-1)!.date,providerMarketDate,providerQuoteDate,freshness:freshnessError?'unverified':'confirmed',completedQuotes:{...(carried.completedQuotes||{}),...(completion.completedQuote?{[completion.completedQuote.date]:completion.completedQuote}:{})},completedQuote:completion.completedQuote?.date===lastDate?completion.completedQuote:carried.completedQuote?.date===lastDate?carried.completedQuote:null,dailySources,retainedDates:carried.retainedDates,latestBarVerifiedAt:completion.completedQuote||recoveredDate===lastDate?instant.toISOString():carried.latestBarVerifiedAt,storageMode,storageWarning,refreshDiagnostics,error:freshnessError?'일봉 데이터 갱신 확인 실패: '+freshnessError+(recoveryFailure?' 복구 실패: '+recoveryFailure:''):undefined};
    if(freshnessError){diagnostic.error=freshnessError;degraded=mergeMarketSnapshots(degraded,snap);continue;}
    return publish(snap);
   }catch(e){error=e instanceof Error?e.message:String(e);diagnostic.error=error;}

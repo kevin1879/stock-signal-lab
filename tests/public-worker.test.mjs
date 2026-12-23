@@ -55,24 +55,16 @@ test('durable history remains available when a new edge has no cached history',a
 });
 test('a database binding error is visible instead of claiming durable persistence',async()=>{const {cache}=setup(),store={async read(){throw Error('no such table');},async write(){throw Error('no such table');}};const s=await (await marketResponse(request(),{cache,store,now,fetcher:async()=>Response.json(provider())})).json();assert.match(s.storageWarning,/영구 저장/);assert.equal(s.storageMode,'d1-error');});
 
-test('reported v5 state: cold cache, Dec 21 daily arrays and Dec 23 intraday metadata recover Dec 22 from an independent daily table',async()=>{
- const {secondaryHtml}=await import('./secondary-fixture.mjs');
- const {cache}=setup(),history=realDatesFixture(),tail=history.slice(-3);
- const yahoo=chartFromBars(history);yahoo.chart.result[0].meta.regularMarketTime=Date.parse('2026-12-23T16:07:00Z')/1000;
- const names={'2026-12-17':'Dec 17, 2026','2026-12-18':'Dec 18, 2026','2026-12-21':'Dec 21, 2026'};
- const html=secondaryHtml([['Dec 23, 2026','999'],['Dec 22, 2026','180.50'],...tail.slice().reverse().map(b=>[names[b.date],String(b.close)])]);
- const urls=[];const response=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T16:08:21.297Z'),fetcher:async url=>{urls.push(String(url));return String(url).includes('stockanalysis.com')?new Response(html):Response.json(yahoo);}});
- const s=await response.json();assert.equal(response.status,200);assert.equal(s.lastDate,'2026-12-22');assert.equal(s.historyLastDate,'2026-12-21');assert.equal(s.providerQuoteDate,'2026-12-23');assert.equal(s.providerMarketDate,'2026-12-22');assert.equal(s.freshness,'confirmed');assert.equal(s.bars.at(-1).close,180.5);assert.equal(s.completedQuote,null);assert.match(s.dailySources['2026-12-22'].name,/Stock Analysis/);assert.equal(s.error,undefined);assert.equal(urls.length,3);assert.equal(s.bars.some(b=>b.date==='2026-12-23'),false);
- const status=await (await marketStatus(Response.json(s))).json();assert.equal(status.freshness,'confirmed');assert.equal(status.refreshDiagnostics[0].secondaryDaily.lastDate,'2026-12-22');assert.ok(status.dailySources['2026-12-22']);
+test('reported state with Stock Analysis 403 recovers Dec 22 through Yahoo JSON without requesting the blocked site',async()=>{
+ const {previousCloseFixture}=await import('./previous-close-fixture.mjs');const f=previousCloseFixture();
+ const {cache}=setup(),history=realDatesFixture(),yahoo=chartFromBars(history);yahoo.chart.result[0].meta.regularMarketTime=1798042978;
+ const urls=[];const response=await marketResponse(request(),{cache,now:()=>f.now,fetcher:async url=>{urls.push(String(url));const u=new URL(url);if(!u.hostname.endsWith('finance.yahoo.com'))return new Response('forbidden',{status:403});return Response.json(u.searchParams.get('interval')==='1m'?(u.searchParams.get('range')==='1d'?f.one:f.five):yahoo);}});
+ const s=await response.json();assert.equal(response.status,200);assert.equal(s.lastDate,'2026-12-22');assert.equal(s.historyLastDate,'2026-12-21');assert.equal(s.freshness,'confirmed');assert.equal(s.bars.at(-1).close,180.5);assert.equal(s.completedQuote,null);assert.match(s.dailySources['2026-12-22'].name,/previousClose/);assert.equal(s.error,undefined);assert.equal(urls.length,4);assert.equal(urls.some(u=>u.includes('stockanalysis')),false);assert.equal(s.bars.some(b=>b.date==='2026-12-23'),false);
+ const status=await (await marketStatus(Response.json(s))).json();assert.equal(status.refreshDiagnostics[0].previousCloseRecovery.previousSessionDate,'2026-12-22');
 });
-test('live quote metadata cannot hide stale daily bars when independent recovery fails; both Yahoo hosts are attempted',async()=>{
- const {cache,map}=setup(),history=realDatesFixture(),yahoo=chartFromBars(history);yahoo.chart.result[0].meta.regularMarketTime=Date.parse('2026-12-23T16:07:00Z')/1000;
- const urls=[];const response=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T16:08:21.297Z'),fetcher:async url=>{urls.push(String(url));return String(url).includes('stockanalysis.com')?new Response('unavailable',{status:503}):Response.json(yahoo);}});
- const s=await response.json();assert.equal(response.status,503);assert.equal(s.lastDate,'2026-12-21');assert.equal(s.providerMarketDate,null);assert.equal(s.providerQuoteDate,'2026-12-23');assert.equal(s.freshness,'unverified');assert.match(s.error,/最新|최신 확정 거래일을 확인하지 못/);assert.equal(s.refreshDiagnostics.length,2);assert.ok(urls.some(u=>u.includes('query2')));assert.equal(urls.filter(u=>u.includes('stockanalysis')).length,1);assert.equal(map.size,0);
+test('rejected recovery is visible and does not cache stale daily data as fresh',async()=>{
+ const {cache,map}=setup(),history=realDatesFixture(),yahoo=chartFromBars(history);yahoo.chart.result[0].meta.regularMarketTime=1798042978;
+ const urls=[];const response=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T16:23:01.219Z'),fetcher:async url=>{urls.push(String(url));return new URL(url).searchParams.get('interval')==='1m'?new Response('unavailable',{status:503}):Response.json(yahoo);}});
+ const s=await response.json();assert.equal(response.status,503);assert.equal(s.lastDate,'2026-12-21');assert.equal(s.freshness,'unverified');assert.match(s.error,/최신 확정 거래일을 확인하지 못/);assert.equal(s.refreshDiagnostics.length,2);assert.match(s.refreshDiagnostics[0].previousCloseRecovery.error,/HTTP 503/);assert.match(s.error,/복구 실패: 가격 제공처 HTTP 503/);assert.ok(urls.some(u=>u.includes('query2')));assert.equal(map.size,0);
 });
 test('manual refresh bypasses the fresh GET cache',async()=>{const {cache}=setup();let calls=0;const deps={cache,now,fetcher:async()=>{calls++;return Response.json(provider());}};await marketResponse(request(),deps);await marketResponse(new Request(request(),{method:'POST'}),deps);assert.equal(calls,4);});
-test('missing quote metadata still attempts independent daily recovery',async()=>{
- const {secondaryHtml}=await import('./secondary-fixture.mjs');const {cache}=setup(),history=realDatesFixture(),tail=history.slice(-3),names={'2026-12-17':'Dec 17, 2026','2026-12-18':'Dec 18, 2026','2026-12-21':'Dec 21, 2026'};
- const html=secondaryHtml([['Dec 22, 2026','180.50'],...tail.slice().reverse().map(b=>[names[b.date],String(b.close)])]);let secondaryCalls=0;
- const response=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T16:08:21.297Z'),fetcher:async url=>{if(String(url).includes('stockanalysis.com')){secondaryCalls++;return new Response(html);}return Response.json(chartFromBars(history));}});const s=await response.json();assert.equal(response.status,200);assert.equal(secondaryCalls,1);assert.equal(s.lastDate,'2026-12-22');assert.equal(s.error,undefined);
-});

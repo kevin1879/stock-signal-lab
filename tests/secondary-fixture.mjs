@@ -1,2 +1,0 @@
-// Synthetic HTML fixture only.
-export function secondaryHtml(rows){return `<html><title>QQQ Stock Price History</title><p>NASDAQ: QQQ · USD</p><table><thead><tr>${['Date','Open','High','Low','Close','Adj. Close','Change','Volume'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(([date,close])=>`<tr><td>${date}</td><td>100</td><td>200</td><td>90</td><td><span>${close}</span></td><td>1.00</td><td>0%</td><td>1,000</td></tr>`).join('')}</tbody></table></html>`;}
