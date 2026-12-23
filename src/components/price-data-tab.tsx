@@ -1,4 +1,3 @@
-'use client';
 import {useMemo,useState} from 'react';
 import {ArrowDownToLine,Database,ArrowDownUp} from 'lucide-react';
 import type {Bar} from '@/lib/engine';

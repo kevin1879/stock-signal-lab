@@ -1,4 +1,3 @@
-'use client';
 import {useMemo,useState} from 'react';
 import {Radar,Clock3,ChevronDown} from 'lucide-react';
 import {nextDayForecast,type Portfolio} from '@/lib/forecast';

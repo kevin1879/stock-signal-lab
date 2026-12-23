@@ -5,7 +5,7 @@ export type MarketSnapshot={
  dataVersion?:number;interval?:'1d';historyLastDate?:string;recentLastDate?:string;
  providerMarketDate?:string|null;providerQuoteDate?:string|null;freshness?:'confirmed'|'unverified';completedQuote?:ConfirmedClose|null;
  completedQuotes?:Record<string,ConfirmedClose>;dailySources?:Record<string,{name:string;url:string;verifiedAt:string}>;retainedDates?:string[];latestBarVerifiedAt?:string;
- storageMode?:'d1'|'d1-error'|'edge-cache';storageWarning?:string;refreshDiagnostics?:unknown[];error?:string;
+ refreshDiagnostics?:unknown[];error?:string;
 };
 export function readMarketSnapshot(value:unknown):MarketSnapshot|null{
  try{
@@ -42,5 +42,5 @@ export function restoreBrowserHistory(text:string|null):MarketSnapshot|null{
 }
 export function serializeBrowserHistory(snapshot:MarketSnapshot):string{
  if(!readMarketSnapshot(snapshot))throw Error('검증된 일봉만 보관할 수 있습니다.');
- return JSON.stringify({version:1,snapshot:{...snapshot,error:undefined,refreshDiagnostics:undefined,storageWarning:undefined}});
+ return JSON.stringify({version:1,snapshot:{...snapshot,error:undefined,refreshDiagnostics:undefined}});
 }

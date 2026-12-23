@@ -82,7 +82,3 @@ export function parseDailyChart(data:any,now=new Date()):Bar[]{
  const bars:Bar[]=r.timestamp.map((ts:number,i:number)=>({date:nyDate.format(new Date(ts*1000)),close:r.indicators.quote[0].close[i]})).filter((b:Bar)=>Number.isFinite(b.close)&&b.close>0&&(b.date<today||(b.date===today&&closed)));
  validateDailyBars(bars);return bars;
 }
-export function auditDailyBars(bars:Bar[],updatedAt:string){
- const window=bars.slice(-163);
- return {dataVersion:DATA_VERSION,interval:'1d',firstDate:bars[0].date,lastDate:bars.at(-1)!.date,barCount:bars.length,updatedAt,latestClose:bars.at(-1)!.close,sma163:window.length===163?window.reduce((s,b)=>s+b.close,0)/163:null,sma163StartDate:window[0].date,recentBars:bars.slice(-3)};
-}
