@@ -48,8 +48,7 @@ export function recoverPreviousClose(bars:Bar[],oneDay:unknown,fiveDays:unknown,
  // A calendar weekday alone does not establish a trading date; require an actual closing-minute bar.
  const lastMinute=five.rows.find((b:{time:number})=>b.time===previous.end-60);
  if(!lastMinute||!Number.isFinite(lastMinute.close)||lastMinute.close<=0||!Number.isFinite(lastMinute.volume)||lastMinute.volume<=0)throw Error('이전 거래일의 정규장 마지막 1분 데이터가 없습니다.');
- // Confirm the dated final minute agrees, but use previousClose (not an intraday approximation) as the price.
- if(Math.abs(price-lastMinute.close)>0.005)throw Error('전일 종가와 해당 거래일 마지막 1분 종가가 일치하지 않습니다.');
+ // A minute-bar close and previousClose are distinct fields; the minute establishes the dated session only.
  const lastDate=bars.at(-1)!.date;
  const missing=completed.filter(s=>s.date>lastDate);
  if(previous.date>lastDate&&(missing.length!==1||missing[0].date!==previous.date))throw Error('누락된 여러 거래일을 전일 종가 하나로 보완할 수 없습니다.');
@@ -57,5 +56,5 @@ export function recoverPreviousClose(bars:Bar[],oneDay:unknown,fiveDays:unknown,
  if(previous.date>lastDate&&!completed.some(s=>s.date===lastDate))throw Error('보관된 일봉과 거래 세션의 연속성을 확인하지 못했습니다.');
  const recovered=previous.date>lastDate?[...bars,{date:previous.date,close:price}]:bars;
  validateDailyBars(recovered);
- return {bars:recovered,addedDates:previous.date>lastDate?[previous.date]:[],previousSessionDate:previous.date,currentSessionDate:one.current.date,close:price,sessionEnd:new Date(previous.end*1000).toISOString()};
+ return {bars:recovered,addedDates:previous.date>lastDate?[previous.date]:[],previousSessionDate:previous.date,currentSessionDate:one.current.date,close:price,lastMinuteClose:lastMinute.close,sessionEnd:new Date(previous.end*1000).toISOString()};
 }

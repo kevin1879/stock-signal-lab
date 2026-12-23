@@ -64,7 +64,7 @@ export async function marketResponse(request:Request,{fetcher,now,cache,store}:D
      bars=recovery.bars;recoveredDate=recovery.previousSessionDate;
      for(const date of recovery.addedDates)dailySources[date]={name:PREVIOUS_CLOSE_SOURCE,url:urls[0],verifiedAt:instant.toISOString()};
      providerMarketDate=[providerMarketDate,recoveredDate].filter((x):x is string=>!!x).sort().at(-1)!;
-     diagnostic.previousCloseRecovery={urls,previousSessionDate:recovery.previousSessionDate,currentSessionDate:recovery.currentSessionDate,close:recovery.close,addedDates:recovery.addedDates};
+     diagnostic.previousCloseRecovery={urls,previousSessionDate:recovery.previousSessionDate,currentSessionDate:recovery.currentSessionDate,close:recovery.close,lastMinuteClose:recovery.lastMinuteClose,addedDates:recovery.addedDates};
     }catch(e){recoveryFailure=e instanceof Error?e.message:String(e);diagnostic.previousCloseRecovery={error:recoveryFailure};}
    }
    diagnostic.providerMarketDate=providerMarketDate;diagnostic.providerQuoteDate=providerQuoteDate;
