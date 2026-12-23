@@ -1,0 +1,12 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {parseSecondaryDaily,mergeSecondaryDaily} from '../src/lib/secondary-daily.ts';
+// All prices below are synthetic fixtures, not historical market prices.
+import {secondaryHtml} from './secondary-fixture.mjs';
+const rows=[['Dec 23, 2026','999.00'],['Dec 22, 2026','180.50'],['Dec 21, 2026','178.00'],['Dec 18, 2026','177.00'],['Dec 17, 2026','176.00']];
+const now=new Date('2026-12-23T16:08:21.297Z');
+test('secondary table reads Close rather than Adj Close, sorts and excludes the live session',()=>{const bars=parseSecondaryDaily(secondaryHtml(rows),now);assert.equal(bars.at(-1).date,'2026-12-22');assert.equal(bars.at(-1).close,180.5);assert.equal(bars.length,4);assert.equal(bars[0].date,'2026-12-17');});
+test('a current-session table row is included only after 16:15 New York',()=>{const html=secondaryHtml(rows);assert.equal(parseSecondaryDaily(html,new Date('2026-12-23T21:14:59Z')).length,4);assert.equal(parseSecondaryDaily(html,new Date('2026-12-23T21:15:00Z')).length,5);});
+test('bad identities, schemas, prices, impossible dates, weekends and duplicate rows are rejected',()=>{for(const html of [secondaryHtml(rows).replaceAll('QQQ','SPY'),secondaryHtml(rows).replace('USD','JPY'),secondaryHtml(rows).replace('<th>Close</th>','<th>Price</th>'),secondaryHtml([['Dec 22, 2026','N/A'],...rows.slice(2)]),secondaryHtml([['Dec 32, 2026','180'],...rows.slice(2)]),secondaryHtml([['Dec 19, 2026','180'],...rows.slice(2)]),secondaryHtml([...rows,rows[2]])])assert.throws(()=>parseSecondaryDaily(html,now));});
+test('independent daily closes extend history only after at least three overlapping prices agree',()=>{const secondary=parseSecondaryDaily(secondaryHtml(rows),now),primary=secondary.slice(0,-1);const out=mergeSecondaryDaily(primary,secondary);assert.deepEqual(out.addedDates,['2026-12-22']);assert.equal(out.bars.at(-1).close,180.5);assert.equal(primary.length,3);assert.throws(()=>mergeSecondaryDaily(primary.slice(1),secondary),/겹치는/);assert.throws(()=>mergeSecondaryDaily(primary.map((b,i)=>({...b,close:b.close+(i===0?1:0)})),secondary),/일치/);});
+test('matching daily data preserves original prices and never shrinks newer primary history',()=>{const secondary=parseSecondaryDaily(secondaryHtml(rows),now),primary=secondary.map(b=>({...b,close:b.close+0.001}));primary.push({date:'2026-12-23',close:182});const out=mergeSecondaryDaily(primary,secondary);assert.deepEqual(out.bars,primary);assert.deepEqual(out.addedDates,[]);});

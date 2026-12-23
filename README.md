@@ -43,7 +43,7 @@ npm test
 npm run build
 ```
 
-기존 계산과 공개 서버를 검증하는 57개 테스트가 포함되어 있습니다. 실제 외부 가격 제공처의 가용성은 단위 테스트와 별도로 확인해야 합니다.
+기존 계산과 공개 서버를 검증하는 67개 테스트가 포함되어 있습니다. 실제 외부 가격 제공처의 가용성은 단위 테스트와 별도로 확인해야 합니다.
 
 GitHub Actions의 새 환경에서 의존성 설치, 타입 검사, 테스트, 프로덕션 빌드까지 검증합니다. 실행 결과는 저장소의 Actions 탭에서 확인할 수 있습니다.
 
@@ -87,7 +87,9 @@ CAGR은 실제 경과일수/365.25로 연율화합니다. MDD는 초기 자금�
 
 ## 데이터
 
-- 출처: Yahoo Finance QQQ 정규장 일별 종가, 배당 미반영
+- 기본 출처: Yahoo Finance QQQ 정규장 일별 종가, 배당 미반영
+- 보조 출처: [Stock Analysis QQQ 일별 가격표](https://stockanalysis.com/etf/qqq/history/) (표시 데이터 제공: S&P Global Market Intelligence). Yahoo가 누락되거나 장중 시세 때문에 전일 종가 확인이 안 될 때 조회합니다. 최근 겹치는 최대 5거래일(최소 3개)의 **일반 Close**가 0.021달러 이내로 일치해야 누락된 뒷부분을 보완합니다. 기존 Yahoo 가격은 덮어쓰지 않고 Adj. Close는 사용하지 않습니다.
+- 보조 경로는 D1 없이 작동합니다. 당일 장중 가격은 제외하고, 실제 반환된 날짜만 추가합니다. 휴장일의 가격을 생성하거나 직전 종가를 복사하지 않습니다. 보조 페이지 형식 변경·접속 제한·가격 기준 불일치 시 경고를 표시합니다.
 - 일봉 요청에 `interval=1d`와 명시적인 `period1`·`period2`를 사용합니다.
 - **`range=max`는 사용하지 않습니다.** 제공처가 월봉을 반환한 사례가 있어 응답 주기와 실제 날짜 간격을 함께 검증합니다.
 - 전체 과거 이력과 **최근 45일 일봉을 별도 조회해 병합**합니다. 최근 응답의 같은 날짜 값이 우선하며, 양쪽에 겹치는 기간이 있어야 합니다.
@@ -101,7 +103,9 @@ CAGR은 실제 경과일수/365.25로 연율화합니다. MDD는 초기 자금�
 - 조회 실패 시 오류와 보관된 데이터를 함께 표시합니다. 이미 모든 보관본에서 사라진 종가는 임의 복원하지 않습니다.
 - 가격 제공처의 가용성과 이용 조건이 적용됩니다. 저장소에는 실제 과거 종가 데이터나 API 키를 넣지 않습니다.
 
-갱신 상태는 공개 사이트의 `/api/market/status`에서 확인할 수 있습니다. `historyLastDate`는 전체 이력 응답의 마지막 날짜, `recentLastDate`는 최근 조회의 마지막 날짜, `providerMarketDate`는 제공처 시세 메타데이터에서 확인한 확정 거래일입니다. 실제 데이터의 `lastDate`, 수신 시각 `updatedAt`, 오류 `error`도 함께 반환합니다. `completedQuote`는 마지막 하루에 사용한 보완 시세와 시각이며, 실패 시 `refreshDiagnostics`에서 제공처별 최신 날짜·시세·마감 확인 결과를 볼 수 있습니다. `retainedDates`는 이번 응답에서 빠져 이전 보관본으로 유지한 날짜, `latestBarVerifiedAt`는 최신 종가 확인 시각, `storageMode`와 `storageWarning`은 영구 저장 연결 상태입니다. 메타데이터가 없거나 제공처 전체가 오래된 값을 반환하면 최신 거래일을 완전히 보장할 수는 없습니다.
+장중 `providerMarketDate=null`을 최신 데이터라는 의미로 해석하지 않습니다. 다른 제공처로 확인하지 못하면 `freshness=unverified`와 오류를 반환하며, 두 Yahoo 호스트를 확인한 후에도 미확인인 응답은 정상 갱신 캐시에 넣지 않습니다. 평일 공백만으로 휴장일을 거래일로 단정하지 않습니다. **데이터 갱신** 버튼은 15분 캐시를 건너뛰고 재조회합니다.
+
+갱신 상태는 공개 사이트의 `/api/market/status`에서 확인할 수 있습니다. `historyLastDate`는 전체 이력 응답의 마지막 날짜, `recentLastDate`는 최근 조회의 마지막 날짜, `providerMarketDate`는 제공처 시세 메타데이터에서 확인한 확정 거래일입니다. 실제 데이터의 `lastDate`, 수신 시각 `updatedAt`, 오류 `error`도 함께 반환합니다. `completedQuote`는 마지막 하루에 사용한 보완 시세와 시각이며, 성공·실패 모두 `refreshDiagnostics`에서 제공처별 최신 날짜·시세·마감 확인 결과를 볼 수 있습니다. `retainedDates`는 이번 응답에서 빠져 이전 보관본으로 유지한 날짜, `latestBarVerifiedAt`는 최신 종가 확인 시각, `storageMode`와 `storageWarning`은 영구 저장 연결 상태입니다. `providerQuoteDate`는 장중 시세도 포함하는 실제 시세 날짜이며, `providerMarketDate`와 구분됩니다. `dailySources`에는 보조 일봉으로 채운 날짜·출처·확인 시각이 기록됩니다. 메타데이터가 없거나 제공처 전체가 오래된 값을 반환하면 최신 거래일을 완전히 보장할 수는 없습니다.
 
 CSV에는 다음과 같은 `Date`, `Close` 열이 필요합니다. 날짜는 오름차순으로 정리되며, 실제 일별 종가를 사용해야 합니다.
 
@@ -191,6 +195,7 @@ Push 또는 Pull Request 시 타입 검사·테스트·빌드가 자동 실행�
 | `src/lib/engine.ts` | 지표·매매·수익률 계산 |
 | `src/lib/forecast.ts` | 다음 거래일 가격 구간 계산 |
 | `src/lib/market-data.ts` | 일봉 요청·검증·완성 종가 필터 |
+| `src/lib/secondary-daily.ts` | 보조 제공처 일봉 검증·누락일 보완 |
 | `src/lib/market-snapshot.ts` | 검증된 일봉 병합·브라우저 보관 |
 | `src/lib/snapshot-store.ts` | D1 영구 저장·날짜 후퇴 방지 |
 | `migrations/` | D1 최초 테이블 생성 SQL |
