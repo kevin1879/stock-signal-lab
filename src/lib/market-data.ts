@@ -1,5 +1,5 @@
 import type {Bar} from './engine';
-export const DATA_VERSION=4;
+export const DATA_VERSION=5;
 const nyDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',year:'numeric',month:'2-digit',day:'2-digit'});
 const nyTime=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 export function dailyChartUrl(host:string,now=new Date()){

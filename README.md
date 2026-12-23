@@ -43,7 +43,7 @@ npm test
 npm run build
 ```
 
-기존 계산과 공개 서버를 검증하는 46개 테스트가 포함되어 있습니다. 실제 외부 가격 제공처의 가용성은 단위 테스트와 별도로 확인해야 합니다.
+기존 계산과 공개 서버를 검증하는 57개 테스트가 포함되어 있습니다. 실제 외부 가격 제공처의 가용성은 단위 테스트와 별도로 확인해야 합니다.
 
 GitHub Actions의 새 환경에서 의존성 설치, 타입 검사, 테스트, 프로덕션 빌드까지 검증합니다. 실행 결과는 저장소의 Actions 탭에서 확인할 수 있습니다.
 
@@ -95,10 +95,13 @@ CAGR은 실제 경과일수/365.25로 연율화합니다. MDD는 초기 자금�
 - 단, 마지막 1거래일만 누락되고 전체·최근 응답의 QQQ 정규장 시세가 일치하며 마감 시각을 확인할 수 있으면 해당 시세로 마지막 하루를 보완합니다. 장중·시간외 시각, 서로 다른 가격, 여러 거래일 누락에는 적용하지 않습니다. 보완된 날짜와 출처를 화면과 상태 API에 기록합니다. 조기 마감일은 해당 날짜의 세션 경계 메타데이터가 있을 때만 허용합니다.
 - 미국 동부시간 16:15 이전에는 당일 행을 확정 종가로 사용하지 않습니다.
 - 접속 시와 화면을 열어둔 동안 30분마다 확인합니다. 서버는 단기 캐시를 사용하며, 미국 거래일·장 마감 구간이 바뀌면 다시 조회합니다.
-- 조회 실패 시 오류를 표시하고 유효한 캐시가 있으면 이전 일봉과 함께 반환합니다. 캐시 보존은 보장되지 않습니다.
+- 새 응답에서 날짜가 빠져도 이전에 검증한 종가와 보완 출처를 병합해 유지합니다. 정식 일봉이 도착하면 같은 날짜의 보완 시세를 대체합니다.
+- 브라우저에도 검증된 서버 일봉을 보관하므로 새로고침이나 오래된 API 응답 때문에 마지막 날짜가 뒤로 가지 않습니다. CSV는 이 보관본이나 서버로 전송하지 않습니다. 사이트 저장소 삭제·시크릿 모드·다른 기기에는 적용되지 않습니다.
+- Cloudflare 임시 캐시는 지역별로 다르고 삭제될 수 있습니다. **모든 방문자가 공유할 영구 보관에는 아래 D1 설정이 필요합니다.** 설정 후 날짜가 뒤처지는 동시 저장을 DB에서 거부하고, 캐시가 사라져도 DB에서 복구합니다.
+- 조회 실패 시 오류와 보관된 데이터를 함께 표시합니다. 이미 모든 보관본에서 사라진 종가는 임의 복원하지 않습니다.
 - 가격 제공처의 가용성과 이용 조건이 적용됩니다. 저장소에는 실제 과거 종가 데이터나 API 키를 넣지 않습니다.
 
-갱신 상태는 공개 사이트의 `/api/market/status`에서 확인할 수 있습니다. `historyLastDate`는 전체 이력 응답의 마지막 날짜, `recentLastDate`는 최근 조회의 마지막 날짜, `providerMarketDate`는 제공처 시세 메타데이터에서 확인한 확정 거래일입니다. 실제 데이터의 `lastDate`, 수신 시각 `updatedAt`, 오류 `error`도 함께 반환합니다. `completedQuote`는 마지막 하루에 사용한 보완 시세와 시각이며, 실패 시 `refreshDiagnostics`에서 제공처별 최신 날짜·시세·마감 확인 결과를 볼 수 있습니다. 메타데이터가 없거나 제공처 전체가 오래된 값을 반환하면 최신 거래일을 완전히 보장할 수는 없습니다.
+갱신 상태는 공개 사이트의 `/api/market/status`에서 확인할 수 있습니다. `historyLastDate`는 전체 이력 응답의 마지막 날짜, `recentLastDate`는 최근 조회의 마지막 날짜, `providerMarketDate`는 제공처 시세 메타데이터에서 확인한 확정 거래일입니다. 실제 데이터의 `lastDate`, 수신 시각 `updatedAt`, 오류 `error`도 함께 반환합니다. `completedQuote`는 마지막 하루에 사용한 보완 시세와 시각이며, 실패 시 `refreshDiagnostics`에서 제공처별 최신 날짜·시세·마감 확인 결과를 볼 수 있습니다. `retainedDates`는 이번 응답에서 빠져 이전 보관본으로 유지한 날짜, `latestBarVerifiedAt`는 최신 종가 확인 시각, `storageMode`와 `storageWarning`은 영구 저장 연결 상태입니다. 메타데이터가 없거나 제공처 전체가 오래된 값을 반환하면 최신 거래일을 완전히 보장할 수는 없습니다.
 
 CSV에는 다음과 같은 `Date`, `Close` 열이 필요합니다. 날짜는 오름차순으로 정리되며, 실제 일별 종가를 사용해야 합니다.
 
@@ -112,7 +115,7 @@ Date,Close
 
 ## Cloudflare Pages 배포
 
-이 앱은 프런트엔드와 가격 API를 함께 배포합니다. 정적 파일만 제공하는 호스팅에서는 가격 API가 동작하지 않습니다. 별도 데이터베이스나 ChatGPT 연결은 필요하지 않습니다.
+이 앱은 프런트엔드와 가격 API를 함께 배포합니다. 정적 파일만 제공하는 호스팅에서는 가격 API가 동작하지 않습니다. ChatGPT 연결은 필요하지 않습니다. 데이터베이스 없이도 실행되지만, 공유 종가를 영구 보관하려면 D1을 연결해야 합니다.
 
 ### 방법 1: 직접 업로드
 
@@ -135,6 +138,30 @@ npx wrangler pages deploy dist
 ```
 
 본인의 Cloudflare 프로젝트를 선택하세요. `wrangler.toml`의 이름은 예시이며, 다른 사람의 기존 프로젝트에 덮어쓰지 않도록 배포 대상을 확인합니다.
+
+### 공유 종가 영구 보관: D1 최초 설정
+
+기존 `nasdaq-qqq` 프로젝트와 주소를 유지한 채 한 번만 설정합니다.
+
+1. Cloudflare **Storage & databases → D1 SQL Database → Create database**에서 `qqq-market-history`를 만듭니다.
+2. 생성한 DB의 **Console**에서 아래 SQL을 실행합니다. 저장소의 `migrations/0001_market_snapshots.sql`과 같습니다.
+
+```sql
+CREATE TABLE IF NOT EXISTS qqq_market_snapshots (
+  symbol TEXT PRIMARY KEY,
+  last_date TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+```
+
+3. **Workers & Pages → nasdaq-qqq → Settings → Bindings**에서 D1 바인딩을 추가합니다. 환경은 **Production**, 변수 이름은 정확히 **`MARKET_DB`**, 데이터베이스는 방금 만든 DB를 선택합니다.
+4. 같은 프로젝트에 새 빌드 ZIP을 **Production**으로 배포합니다. 바인딩 변경 후에는 재배포해야 적용됩니다.
+5. `/api/market/status`의 `storageMode`가 **`d1`**이고 `storageWarning`이 없는지 확인합니다. `edge-cache`이면 바인딩이 적용되지 않은 상태, `d1-error`이면 테이블·바인딩·오류 메시지를 확인합니다.
+
+최초 성공한 제공처 조회 또는 기존 서버 캐시로 DB를 채웁니다. 브라우저의 사적 데이터나 CSV를 서버 DB로 업로드하지 않습니다. 이미 유실된 날짜는 제공처가 다시 반환하거나 유효한 서버 보관본이 있어야 복구할 수 있습니다. D1 연결만으로 과거 누락값을 만들어내지는 않습니다. 사이트를 닫아둔 동안의 예약 수집 기능은 없습니다.
+
+공식 안내: https://developers.cloudflare.com/pages/functions/bindings/#d1-databases
 
 ### GitHub Actions
 
@@ -164,6 +191,9 @@ Push 또는 Pull Request 시 타입 검사·테스트·빌드가 자동 실행�
 | `src/lib/engine.ts` | 지표·매매·수익률 계산 |
 | `src/lib/forecast.ts` | 다음 거래일 가격 구간 계산 |
 | `src/lib/market-data.ts` | 일봉 요청·검증·완성 종가 필터 |
+| `src/lib/market-snapshot.ts` | 검증된 일봉 병합·브라우저 보관 |
+| `src/lib/snapshot-store.ts` | D1 영구 저장·날짜 후퇴 방지 |
+| `migrations/` | D1 최초 테이블 생성 SQL |
 | `worker.ts` | 공개 가격 API·캐시·정적 파일 연결 |
 | `build.mjs` | 화면 빌드와 Pages 서버 번들 생성 |
 | `tests/` | 계산·데이터·서버 테스트 |
