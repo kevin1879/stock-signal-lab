@@ -34,3 +34,12 @@ test('compact status excludes the raw history while retaining update diagnostics
 test('legacy daily cache is never treated as freshly verified, but remains a labelled error fallback',async()=>{
  const {cache,map}=setup();const response=await marketResponse(request(),{cache,now,fetcher:async()=>Response.json(provider())});const old=await response.json();old.dataVersion=2;map.clear();map.set('https://example.pages.dev/__qqq_daily_v2',Response.json(old));let calls=0;const result=await marketResponse(request(),{cache,now,fetcher:async()=>{calls++;return new Response('',{status:503});}});const s=await result.json();assert.equal(calls,2);assert.equal(result.status,200);assert.equal(s.dataVersion,2);assert.match(s.error,/갱신 실패/);assert.equal(s.updatedAt,old.updatedAt);
 });
+test('confirmed regular-close quote repairs the real missing-last-day response shape and records provenance',async()=>{
+ const {cache}=setup(),history=realDatesFixture();const response=chartFromBars(history,'2026-12-22');Object.assign(response.chart.result[0].meta,{symbol:'QQQ',currency:'USD',exchangeTimezoneName:'America/New_York',regularMarketPrice:180.5});
+ const res=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T12:00:00Z'),fetcher:async()=>Response.json(response)});const s=await res.json();assert.equal(res.status,200);assert.equal(s.lastDate,'2026-12-22');assert.equal(s.recentLastDate,'2026-12-21');assert.equal(s.bars.at(-1).close,180.5);assert.equal(s.completedQuote.date,'2026-12-22');assert.equal(s.error,undefined);
+ const status=await marketStatus(Response.json(s));assert.equal((await status.json()).completedQuote.close,180.5);
+});
+test('unsafe intraday quote remains an error and includes compact diagnostics',async()=>{
+ const {cache,map}=setup(),history=realDatesFixture();const response=chartFromBars(history,'2026-12-22');Object.assign(response.chart.result[0].meta,{symbol:'QQQ',currency:'USD',exchangeTimezoneName:'America/New_York',regularMarketPrice:180.5,regularMarketTime:Date.parse('2026-12-22T20:30:00Z')/1000});
+ const res=await marketResponse(request(),{cache,now:()=>new Date('2026-12-23T12:00:00Z'),fetcher:async()=>Response.json(response)});const s=await res.json();assert.equal(res.status,503);assert.equal(map.size,0);assert.equal(s.refreshDiagnostics.length,2);assert.equal(s.refreshDiagnostics[0].historyQuote.regularMarketPrice,180.5);assert.equal(s.refreshDiagnostics[0].historyQuote.completedQuote,null);assert.equal(s.refreshDiagnostics[0].providerMarketDate,'2026-12-22');
+});
